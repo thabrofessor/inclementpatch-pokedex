@@ -310,6 +310,9 @@ function teamDecodeGen3Mon(bytes,offset,recordSize){
   }
   return {species,level,moveIds,abilitySlot,heldItem,experience,personality};
 }
+function teamDecodeBoxName(bytes,offset){let out='';for(let i=0;i<9;i++){const c=bytes[offset+i];if(c===0xff)break;if(c===0)out+=' ';else if(c>=0xa1&&c<=0xaa)out+=String.fromCharCode(48+c-0xa1);else if(c>=0xbb&&c<=0xd4)out+=String.fromCharCode(65+c-0xbb);else if(c>=0xd5&&c<=0xee)out+=String.fromCharCode(97+c-0xd5);else if(c===0xab)out+='!';else if(c===0xac)out+='?';else if(c===0xad)out+='.';else if(c===0xae)out+='-';else out+='?'}return out.trim()}
+function teamIsGraveBox(name){return /^grave/i.test(String(name||'').trim())}
+function teamGraveNote(result){if(!result||!result.deadCount)return'';const names=(result.graveBoxes||[]).map(b=>`Box ${b+1} "${result.boxNames[b]}"`).join(', ');return` Ignored ${result.deadCount} Pokémon in ${(result.graveBoxes||[]).length===1?'a Grave box':'Grave boxes'} (${names}).`}
 function teamExtractEmeraldSave(buffer){
   const bytes=new Uint8Array(buffer),sectorSize=0x1000,dataSize=0xff4,signature=0x08012025;
   if(bytes.length<32*sectorSize)throw new Error('This does not look like a standard 128 KB Gen III Emerald save. Choose the raw .sav file exported by your emulator.');
@@ -346,13 +349,18 @@ function teamExtractEmeraldSave(buffer){
     const mon=teamDecodeGen3Mon(save1,offset,100);
     if(mon)instances.push({...mon,location:'party',slot:i});
   }
-  // PC boxes (14 × 30 × 80-byte records)
+  // PC boxes (14 × 30 × 80-byte records). Box names follow the boxes (14 × 9 bytes).
+  const boxNames=[];for(let b=0;b<14;b++)boxNames.push(teamDecodeBoxName(storage,4+14*30*0x50+b*9));
+  const graveBoxes=boxNames.map((n,b)=>teamIsGraveBox(n)?b:-1).filter(b=>b>=0);
+  let deadCount=0;
   for(let i=0;i<14*30;i++){
     const offset=4+i*0x50;
     const mon=teamDecodeGen3Mon(storage,offset,0x50);
-    if(mon)instances.push({...mon,location:'box',slot:i});
+    if(!mon)continue;
+    if(graveBoxes.includes(Math.floor(i/30))){deadCount++;continue}
+    instances.push({...mon,location:'box',slot:i,box:Math.floor(i/30)});
   }
-  return {instances};
+  return {instances,boxNames,graveBoxes,deadCount};
 }
 function teamImportSave(file){
   return file.arrayBuffer().then(buffer=>{
@@ -410,7 +418,7 @@ function teamImportSave(file){
     TEAM_ROLE_CACHE.clear();
     teamUpdatePoolLabel();
     const withLevel=enriched.filter(p=>p.level).length;
-    teamSetNotice(`Imported ${enriched.length} unique species from your party and PC (${withLevel} with recorded levels). Moves they currently know and their levels will be used when building teams. The save was read locally.`,'success');
+    teamSetNotice(`Imported ${enriched.length} unique species from your party and PC (${withLevel} with recorded levels). Moves they currently know and their levels will be used when building teams. The save was read locally.${teamGraveNote(result)}`,'success');
     return true;
   });
 }
